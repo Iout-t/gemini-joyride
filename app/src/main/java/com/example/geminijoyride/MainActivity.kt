@@ -5,6 +5,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
+import android.widget.ScrollView
+import android.view.View
+import android.view.Gravity
+import android.text.InputType
+import android.net.Uri
+import android.graphics.drawable.GradientDrawable
+import android.graphics.Color
 import android.provider.Settings
 import android.widget.Button
 import android.widget.EditText
@@ -44,56 +51,90 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 64, 48, 48)
+        val prefs = getSharedPreferences("joyride", MODE_PRIVATE)
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        val blue = Color.parseColor("#459DFF")
+        val dark = Color.parseColor("#1C1C1E")
+
+        fun rounded(color: Int) = GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(28).toFloat()
+        }
+        fun label(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(color)
+            gravity = Gravity.CENTER
+        }
+        fun pill(value: String, color: Int, action: () -> Unit) = Button(this).apply {
+            text = value
+            isAllCaps = false
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            background = rounded(color)
+            stateListAnimator = null
+            setOnClickListener { action() }
         }
 
-        val title = TextView(this).apply {
-            text = "Gemini Joyride"
-            textSize = 24f
+        val keyInput = EditText(this).apply {
+            hint = "Paste your Gemini API key"
+            setText(prefs.getString("key", ""))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            background = rounded(dark)
+            setPadding(dp(20), 0, dp(20), 0)
         }
+        fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
-        val apiKeyInput = EditText(this).apply {
-            hint = "Enter Google AI Studio API Key"
+        val getKey = pill("Get a key with your Google account", dark) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
         }
-
-        val accessibilityBtn = Button(this).apply {
-            text = "Enable Accessibility Service"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
+        val access = pill("Enable app access", dark) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-
-        val startBtn = Button(this).apply {
-            text = "Start Gemini Live"
-            setOnClickListener {
-                val key = apiKeyInput.text.toString().trim()
-                if (key.isNotEmpty()) {
+        val start = pill("Start", blue) {
+            val key = keyInput.text.toString().trim()
+            when {
+                key.isEmpty() -> toast("Paste your Gemini API key first")
+                ScreenControlService.instance == null -> toast("Tap Enable app access first")
+                else -> {
                     apiKey = key
+                    prefs.edit().putString("key", key).apply()
                     permissionRequest.launch(
                         arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
                     )
                 }
             }
         }
-
-        val stopBtn = Button(this).apply {
-            text = "Stop"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, ScreenCaptureService::class.java))
-            }
+        val stop = pill("Stop", dark) {
+            stopService(Intent(this, ScreenCaptureService::class.java))
         }
-
-        val status = TextView(this).apply { text = ScreenCaptureService.lastStatus }
+        val status = label(ScreenCaptureService.lastStatus, 14f, blue)
         ScreenCaptureService.onStatus = { status.text = it }
 
-        layout.addView(title)
-        layout.addView(apiKeyInput)
-        layout.addView(accessibilityBtn)
-        layout.addView(startBtn)
-        layout.addView(stopBtn)
-        layout.addView(status)
-        setContentView(layout)
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+        }
+        fun add(view: View, top: Int, height: Int = LinearLayout.LayoutParams.WRAP_CONTENT) {
+            layout.addView(view, LinearLayout.LayoutParams(-1, height).apply { topMargin = dp(top) })
+        }
+        add(label("Gemini Joyride", 34f), 0)
+        add(label("Talk. Gemini taps.", 16f, Color.GRAY), 8)
+        add(keyInput, 40, dp(56))
+        add(getKey, 12, dp(56))
+        add(access, 12, dp(56))
+        add(start, 32, dp(56))
+        add(stop, 12, dp(56))
+        add(status, 20)
+        add(label("While running, your screen and voice are sent to Google.", 12f, Color.GRAY), 24)
+
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isFillViewport = true
+            addView(layout)
+        })
     }
 }
