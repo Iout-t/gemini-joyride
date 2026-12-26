@@ -36,13 +36,13 @@ class Overlay(private val service: AccessibilityService) {
         ).apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS })
         canvasView = view
 
-        val text = TextView(service).apply {
+        val statusText = TextView(service).apply {
             setTextColor(Color.WHITE)
             maxLines = 1
             text = "Connecting\u2026"
         }
         val stop = TextView(service).apply {
-            text = "Stop"
+            setText("Stop")
             setTextColor(sky)
             setPadding((16 * d).toInt(), (8 * d).toInt(), 0, (8 * d).toInt())
             setOnClickListener { service.stopService(Intent(service, ScreenCaptureService::class.java)) }
@@ -55,7 +55,7 @@ class Overlay(private val service: AccessibilityService) {
                 cornerRadius = 28 * d
                 setStroke(d.toInt(), sky)
             }
-            addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(statusText, LinearLayout.LayoutParams(0, -2, 1f))
             addView(stop)
         }
         wm.addView(row, params((300 * d).toInt(), -2, 0).apply {
@@ -63,7 +63,7 @@ class Overlay(private val service: AccessibilityService) {
             y = (64 * d).toInt()
         })
         bar = row
-        status = text
+        status = statusText
     }
 
     fun hide() = main.post {
