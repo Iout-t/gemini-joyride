@@ -37,22 +37,51 @@ class GeminiLiveClient(
     }
 
     private fun sendSetupMessage(ws: WebSocket) {
-        val tapParams = JSONObject().put("type", "OBJECT").put(
-            "properties", JSONObject()
+        val xyProps = JSONObject()
+            .put("x", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
+            .put("y", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
+
+        val tapParams = JSONObject().put("type", "OBJECT")
+            .put("properties", xyProps)
+            .put("required", JSONArray().put("x").put("y"))
+
+        val longPressParams = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject()
                 .put("x", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
                 .put("y", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
-        ).put("required", JSONArray().put("x").put("y"))
+                .put("duration_ms", JSONObject().put("type", "INTEGER").put("description", "Duration in ms (default 500)"))
+            ).put("required", JSONArray().put("x").put("y"))
 
-        val buttonParams = JSONObject().put("type", "OBJECT").put(
-            "properties", JSONObject()
-                .put("button", JSONObject().put("type", "STRING").put("enum", JSONArray().put("HOME").put("BACK")))
-        ).put("required", JSONArray().put("button"))
+        val swipeParams = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject()
+                .put("start_x", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
+                .put("start_y", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
+                .put("end_x", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
+                .put("end_y", JSONObject().put("type", "INTEGER").put("description", "0 to 1000"))
+                .put("duration_ms", JSONObject().put("type", "INTEGER").put("description", "Duration in ms (default 180)"))
+            ).put("required", JSONArray().put("start_x").put("start_y").put("end_x").put("end_y"))
+
+        val typeParams = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject()
+                .put("text", JSONObject().put("type", "STRING").put("description", "Text to type into focused field"))
+            ).put("required", JSONArray().put("text"))
+
+        val buttonParams = JSONObject().put("type", "OBJECT")
+            .put("properties", JSONObject()
+                .put("button", JSONObject().put("type", "STRING").put("enum",
+                    JSONArray().put("HOME").put("BACK").put("RECENTS").put("NOTIFICATIONS").put("QUICK_SETTINGS")
+                ))
+            ).put("required", JSONArray().put("button"))
 
         val tools = JSONArray().put(
             JSONObject().put(
                 "functionDeclarations", JSONArray()
                     .put(JSONObject().put("name", "tap_screen").put("description", "Tap screen coordinate (0-1000).").put("parameters", tapParams))
-                    .put(JSONObject().put("name", "press_button").put("description", "Press HOME or BACK button.").put("parameters", buttonParams))
+                    .put(JSONObject().put("name", "double_tap").put("description", "Double tap screen coordinate (0-1000).").put("parameters", tapParams))
+                    .put(JSONObject().put("name", "long_press").put("description", "Long press screen coordinate (0-1000).").put("parameters", longPressParams))
+                    .put(JSONObject().put("name", "swipe_screen").put("description", "Swipe from start to end coordinate (0-1000).").put("parameters", swipeParams))
+                    .put(JSONObject().put("name", "type_text").put("description", "Type text into the currently focused input field.").put("parameters", typeParams))
+                    .put(JSONObject().put("name", "press_button").put("description", "Press system button.").put("parameters", buttonParams))
             )
         )
 
