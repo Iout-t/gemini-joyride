@@ -6,12 +6,14 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -25,12 +27,19 @@ class ScreenCaptureService : Service() {
 
     companion object {
         @Volatile var isRunning: Boolean = false
+        @Volatile var onStatus: ((String) -> Unit)? = null
+        @Volatile var lastStatus: String = ""
+        const val EXTRA_API_KEY = "api_key"
+        const val EXTRA_RESULT_CODE = "result_code"
+        const val EXTRA_RESULT_DATA = "result_data"
         private const val SESSION_TIMEOUT_MS = 10 * 60 * 1000L
         private const val FRAME_INTERVAL_MS = 500L
         private const val JPEG_QUALITY = 50
     }
 
     private var mediaProjection: MediaProjection? = null
+    private var client: GeminiLiveClient? = null
+    private var audio: AudioStreamer? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var captureThread: HandlerThread? = null
@@ -64,7 +73,12 @@ class ScreenCaptureService : Service() {
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .build()
-        startForeground(1, notification)
+        startForeground(
+            1,
+            notification,
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        )
         mainHandler.postDelayed(autoStopRunnable, SESSION_TIMEOUT_MS)
     }
 
@@ -123,10 +137,50 @@ class ScreenCaptureService : Service() {
         )
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (mediaProjection != null) return START_NOT_STICKY
+        val data = intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        if (intent == null || data == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val projection = getSystemService(MediaProjectionManager::class.java)
+            .getMediaProjection(intent.getIntExtra(EXTRA_RESULT_CODE, 0), data)
+        if (projection == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Mandatory on Android 14+ before createVirtualDisplay
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() = stopSelf()
+        }, mainHandler)
+        val metrics = resources.displayMetrics
+        val streamer = AudioStreamer { client?.sendAudio(it) }
+        audio = streamer
+        val live = GeminiLiveClient(
+            applicationContext,
+            intent.getStringExtra(EXTRA_API_KEY).orEmpty(),
+            onReady = { mainHandler.post { if (audio === streamer) streamer.start() } },
+            onAudio = streamer::play,
+            onInterrupted = streamer::interrupt,
+            onStatus = ::report
+        )
+        client = live
+        report("Connecting\u2026")
+        live.connect()
+        startProjection(projection, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi) {
+            live.sendImageFrame(it)
+        }
+        return START_NOT_STICKY
+    }
 
     override fun onDestroy() {
         isRunning = false
+        client?.disconnect()
+        client = null
+        audio?.stop()
+        audio = null
+        report("Stopped")
         mainHandler.removeCallbacks(autoStopRunnable)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -136,11 +190,17 @@ class ScreenCaptureService : Service() {
         imageReader = null
         mediaProjection?.stop()
         mediaProjection = null
+        captureThread?.quitSafely()
+        captureThread?.join(500)
         reusableBitmap?.recycle()
         reusableBitmap = null
-        captureThread?.quitSafely()
         captureThread = null
         super.onDestroy()
+    }
+
+    private fun report(message: String) {
+        lastStatus = message
+        mainHandler.post { onStatus?.invoke(message) }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

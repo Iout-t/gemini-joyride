@@ -1,21 +1,22 @@
 package com.example.geminijoyride
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
+import android.view.Display
 import org.json.JSONObject
 
 object ActionParser {
-    @Volatile private var scaleX = 0f
-    @Volatile private var scaleY = 0f
-
-    fun initDisplayMetrics(context: Context) {
-        val metrics = context.resources.displayMetrics
-        scaleX = metrics.widthPixels * 0.001f
-        scaleY = metrics.heightPixels * 0.001f
-    }
-
-    fun executeToolCall(context: Context, name: String, args: JSONObject) {
-        val service = ScreenControlService.instance ?: return
-        if (scaleX == 0f || scaleY == 0f) initDisplayMetrics(context)
+    // Returns false when the action could not be carried out
+    fun executeToolCall(context: Context, name: String, args: JSONObject): Boolean {
+        val service = ScreenControlService.instance ?: return false
+        // Full physical screen, matching the captured image, in the current rotation
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        context.getSystemService(DisplayManager::class.java)
+            .getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
+        val scaleX = metrics.widthPixels * 0.001f
+        val scaleY = metrics.heightPixels * 0.001f
 
         when (name) {
             "tap_screen" -> {
@@ -44,7 +45,7 @@ object ActionParser {
             }
             "type_text" -> {
                 val text = args.optString("text", "")
-                if (text.isNotEmpty()) service.typeText(text)
+                return text.isNotEmpty() && service.typeText(text)
             }
             "press_button" -> {
                 when (args.optString("button").uppercase()) {
@@ -53,8 +54,11 @@ object ActionParser {
                     "RECENTS" -> service.openRecents()
                     "NOTIFICATIONS" -> service.openNotifications()
                     "QUICK_SETTINGS" -> service.openQuickSettings()
+                    else -> return false
                 }
             }
+            else -> return false
         }
+        return true
     }
 }
