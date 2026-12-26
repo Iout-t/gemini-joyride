@@ -26,6 +26,8 @@ class ScreenCaptureService : Service() {
     companion object {
         @Volatile var isRunning: Boolean = false
         private const val SESSION_TIMEOUT_MS = 10 * 60 * 1000L
+        private const val FRAME_INTERVAL_MS = 500L
+        private const val JPEG_QUALITY = 50
     }
 
     private var mediaProjection: MediaProjection? = null
@@ -36,6 +38,9 @@ class ScreenCaptureService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastFrameTimeMs = 0L
+
+    private var reusableBitmap: Bitmap? = null
+    private val jpegOut = ByteArrayOutputStream(32 * 1024)
 
     private val autoStopRunnable = Runnable { stopSelf() }
 
@@ -55,7 +60,7 @@ class ScreenCaptureService : Service() {
 
         val notification = Notification.Builder(this, channelId)
             .setContentTitle("Gemini Joyride Active")
-            .setContentText("High-priority screen & voice session running (auto-stops after 10 min)")
+            .setContentText("Low-latency screen & voice session running (auto-stops after 10 min)")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .build()
@@ -74,7 +79,7 @@ class ScreenCaptureService : Service() {
         imageReader?.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             val now = System.currentTimeMillis()
-            if (now - lastFrameTimeMs < 1000L) {
+            if (now - lastFrameTimeMs < FRAME_INTERVAL_MS) {
                 image.close()
                 return@setOnImageAvailableListener
             }
@@ -85,17 +90,26 @@ class ScreenCaptureService : Service() {
                 val pixelStride = plane.pixelStride
                 val rowStride = plane.rowStride
                 val rowPadding = rowStride - pixelStride * scaledWidth
-                val bitmap = Bitmap.createBitmap(
-                    scaledWidth + rowPadding / pixelStride, scaledHeight, Bitmap.Config.ARGB_8888
-                )
-                bitmap.copyPixelsFromBuffer(buffer)
-                val cropped = Bitmap.createBitmap(bitmap, 0, 0, scaledWidth, scaledHeight)
-                val out = ByteArrayOutputStream()
-                cropped.compress(Bitmap.CompressFormat.JPEG, 60, out)
-                val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                onFrameBase64(base64)
-                bitmap.recycle()
-                cropped.recycle()
+                val bmpWidth = scaledWidth + rowPadding / pixelStride
+
+                var bmp = reusableBitmap
+                if (bmp == null || bmp.width != bmpWidth || bmp.height != scaledHeight || bmp.isRecycled) {
+                    bmp?.recycle()
+                    bmp = Bitmap.createBitmap(bmpWidth, scaledHeight, Bitmap.Config.ARGB_8888)
+                    reusableBitmap = bmp
+                }
+                bmp.copyPixelsFromBuffer(buffer)
+
+                val frame = if (rowPadding != 0) {
+                    Bitmap.createBitmap(bmp, 0, 0, scaledWidth, scaledHeight)
+                } else {
+                    bmp
+                }
+                jpegOut.reset()
+                frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegOut)
+                if (frame !== bmp) frame.recycle()
+
+                onFrameBase64(Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP))
             } finally {
                 image.close()
             }
@@ -109,9 +123,7 @@ class ScreenCaptureService : Service() {
         )
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return START_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onDestroy() {
         isRunning = false
@@ -124,6 +136,8 @@ class ScreenCaptureService : Service() {
         imageReader = null
         mediaProjection?.stop()
         mediaProjection = null
+        reusableBitmap?.recycle()
+        reusableBitmap = null
         captureThread?.quitSafely()
         captureThread = null
         super.onDestroy()
