@@ -81,6 +81,7 @@ class GeminiLiveClient(
             .put("model", "models/gemini-3.8-live")
             .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
+            .put("outputAudioTranscription", JSONObject())
             .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", functions)))
         ).toString()
     }
@@ -95,6 +96,8 @@ class GeminiLiveClient(
 
     fun sendAudio(base64Pcm: String) = send("audio", "audio/pcm;rate=16000", base64Pcm)
 
+    private var said = ""
+
     private fun handle(text: String) {
         try {
             val json = JSONObject(text)
@@ -105,6 +108,11 @@ class GeminiLiveClient(
             }
             json.optJSONObject("serverContent")?.let { content ->
                 if (content.optBoolean("interrupted")) onInterrupted()
+                content.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let {
+                    said += it
+                    ScreenControlService.instance?.overlay?.caption(said)
+                }
+                if (content.optBoolean("turnComplete") || content.optBoolean("interrupted")) said = ""
                 val parts = content.optJSONObject("modelTurn")?.optJSONArray("parts") ?: return@let
                 for (i in 0 until parts.length()) {
                     parts.getJSONObject(i).optJSONObject("inlineData")?.optString("data")

@@ -14,9 +14,13 @@ class ScreenControlService : AccessibilityService() {
         var instance: ScreenControlService? = null
     }
 
+    var overlay: Overlay? = null
+        private set
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        overlay = Overlay(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -27,16 +31,19 @@ class ScreenControlService : AccessibilityService() {
 
     override fun onDestroy() {
         instance = null
+        overlay?.hide()
         super.onDestroy()
     }
 
     fun tap(x: Float, y: Float, durationMs: Long = 25L) {
+        overlay?.flyTo(x, y)
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
     fun doubleTap(x: Float, y: Float) {
+        overlay?.flyTo(x, y)
         val path = Path().apply { moveTo(x, y) }
         val s1 = GestureDescription.StrokeDescription(path, 0, 25L)
         val s2 = GestureDescription.StrokeDescription(path, 80L, 25L)
@@ -48,6 +55,7 @@ class ScreenControlService : AccessibilityService() {
     }
 
     fun swipe(startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Long = 180L) {
+        overlay?.drag(startX, startY, endX, endY, durationMs)
         val path = Path().apply {
             moveTo(startX, startY)
             lineTo(endX, endY)
@@ -66,9 +74,16 @@ class ScreenControlService : AccessibilityService() {
         return result
     }
 
-    fun goHome() { performGlobalAction(GLOBAL_ACTION_HOME) }
-    fun goBack() { performGlobalAction(GLOBAL_ACTION_BACK) }
-    fun openRecents() { performGlobalAction(GLOBAL_ACTION_RECENTS) }
-    fun openNotifications() { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) }
-    fun openQuickSettings() { performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS) }
+    private fun global(action: Int, name: String, xShare: Float, yShare: Float) {
+        val m = resources.displayMetrics
+        overlay?.flyTo(m.widthPixels * xShare, m.heightPixels * yShare)
+        overlay?.caption(name)
+        performGlobalAction(action)
+    }
+
+    fun goHome() { global(GLOBAL_ACTION_HOME, "Home", 0.5f, 0.98f) }
+    fun goBack() { global(GLOBAL_ACTION_BACK, "Back", 0.8f, 0.98f) }
+    fun openRecents() { global(GLOBAL_ACTION_RECENTS, "Switching apps", 0.2f, 0.98f) }
+    fun openNotifications() { global(GLOBAL_ACTION_NOTIFICATIONS, "Notifications", 0.3f, 0.02f) }
+    fun openQuickSettings() { global(GLOBAL_ACTION_QUICK_SETTINGS, "Quick settings", 0.8f, 0.02f) }
 }

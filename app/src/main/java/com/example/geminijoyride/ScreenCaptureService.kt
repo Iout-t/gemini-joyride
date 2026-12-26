@@ -3,6 +3,7 @@ package com.example.geminijoyride
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -30,6 +31,7 @@ class ScreenCaptureService : Service() {
         @Volatile var onStatus: ((String) -> Unit)? = null
         @Volatile var lastStatus: String = ""
         const val EXTRA_API_KEY = "api_key"
+        private const val ACTION_STOP = "stop"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         private const val SESSION_TIMEOUT_MS = 10 * 60 * 1000L
@@ -67,19 +69,24 @@ class ScreenCaptureService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(channel)
 
-        val notification = Notification.Builder(this, channelId)
-            .setContentTitle("Gemini Joyride Active")
-            .setContentText("Low-latency screen & voice session running (auto-stops after 10 min)")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setOngoing(true)
-            .build()
-        startForeground(
-            1,
-            notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        )
+        startForeground(1, notification("Connecting\u2026"),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         mainHandler.postDelayed(autoStopRunnable, SESSION_TIMEOUT_MS)
+    }
+
+    private fun notification(message: String): Notification {
+        val stop = PendingIntent.getService(this, 0,
+            Intent(this, ScreenCaptureService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, "gemini_joyride_channel")
+            .setContentTitle("Gemini Joyride")
+            .setContentText(message)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setColor(0xFF5CA0FF.toInt())
+            .setColorized(true)
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
     }
 
     fun startProjection(projection: MediaProjection, width: Int, height: Int, dpi: Int, onFrameBase64: (String) -> Unit) {
@@ -138,6 +145,10 @@ class ScreenCaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (mediaProjection != null) return START_NOT_STICKY
         val data = intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
         if (intent == null || data == null) {
@@ -166,6 +177,7 @@ class ScreenCaptureService : Service() {
             onStatus = ::report
         )
         client = live
+        ScreenControlService.instance?.overlay?.show()
         report("Connecting\u2026")
         live.connect()
         startProjection(projection, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi) {
@@ -181,6 +193,7 @@ class ScreenCaptureService : Service() {
         audio?.stop()
         audio = null
         report("Stopped")
+        ScreenControlService.instance?.overlay?.hide()
         mainHandler.removeCallbacks(autoStopRunnable)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -200,6 +213,8 @@ class ScreenCaptureService : Service() {
 
     private fun report(message: String) {
         lastStatus = message
+        ScreenControlService.instance?.overlay?.status(message)
+        if (isRunning) getSystemService(NotificationManager::class.java).notify(1, notification(message))
         mainHandler.post { onStatus?.invoke(message) }
     }
 
