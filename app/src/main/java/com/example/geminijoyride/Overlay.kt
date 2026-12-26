@@ -73,6 +73,24 @@ class Overlay(private val service: AccessibilityService) {
         bar = null
     }
 
+    private val restore = Runnable { barTouchable(true) }
+
+    private fun barTouchable(on: Boolean) {
+        val view = bar ?: return
+        val p = view.layoutParams as WindowManager.LayoutParams
+        p.flags = if (on) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        wm.updateViewLayout(view, p)
+    }
+
+    // Lets one gesture through the bar, then runs it
+    fun passThrough(gestureMs: Long, action: () -> Unit) = main.post {
+        main.removeCallbacks(restore)
+        barTouchable(false)
+        main.postDelayed(action, 100)
+        main.postDelayed(restore, gestureMs + 300)
+    }
+
     fun status(value: String) = main.post { status?.text = value }
     fun caption(value: String) = main.post { canvasView?.caption(value) }
     fun flyTo(x: Float, y: Float) = main.post { canvasView?.flyTo(x, y) }

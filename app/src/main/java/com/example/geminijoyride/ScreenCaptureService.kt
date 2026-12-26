@@ -36,7 +36,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val SESSION_TIMEOUT_MS = 10 * 60 * 1000L
         private const val FRAME_INTERVAL_MS = 500L
-        private const val JPEG_QUALITY = 50
+        private const val JPEG_QUALITY = 75
     }
 
     private var mediaProjection: MediaProjection? = null
@@ -94,43 +94,36 @@ class ScreenCaptureService : Service() {
         captureThread = HandlerThread("ScreenCaptureThread", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
         captureHandler = Handler(captureThread!!.looper)
 
-        val scaledWidth = (width / 2).coerceAtLeast(360)
-        val scaledHeight = (height / 2).coerceAtLeast(640)
+        val scaledWidth = width / 2
+        val scaledHeight = height / 2
         imageReader = ImageReader.newInstance(scaledWidth, scaledHeight, PixelFormat.RGBA_8888, 2)
+        var pending = false
+        val sendLatest = Runnable {
+            pending = false
+            val bmp = reusableBitmap ?: return@Runnable
+            lastFrameTimeMs = System.currentTimeMillis()
+            val frame = if (bmp.width != scaledWidth) Bitmap.createBitmap(bmp, 0, 0, scaledWidth, scaledHeight) else bmp
+            jpegOut.reset()
+            frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegOut)
+            if (frame !== bmp) frame.recycle()
+            onFrameBase64(Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP))
+        }
         imageReader?.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-            val now = System.currentTimeMillis()
-            if (now - lastFrameTimeMs < FRAME_INTERVAL_MS) {
-                image.close()
-                return@setOnImageAvailableListener
-            }
-            lastFrameTimeMs = now
             try {
                 val plane = image.planes[0]
-                val buffer = plane.buffer
-                val pixelStride = plane.pixelStride
-                val rowStride = plane.rowStride
-                val rowPadding = rowStride - pixelStride * scaledWidth
-                val bmpWidth = scaledWidth + rowPadding / pixelStride
-
+                val bmpWidth = plane.rowStride / plane.pixelStride
                 var bmp = reusableBitmap
-                if (bmp == null || bmp.width != bmpWidth || bmp.height != scaledHeight || bmp.isRecycled) {
-                    bmp?.recycle()
+                if (bmp == null || bmp.width != bmpWidth) {
                     bmp = Bitmap.createBitmap(bmpWidth, scaledHeight, Bitmap.Config.ARGB_8888)
                     reusableBitmap = bmp
                 }
-                bmp.copyPixelsFromBuffer(buffer)
-
-                val frame = if (rowPadding != 0) {
-                    Bitmap.createBitmap(bmp, 0, 0, scaledWidth, scaledHeight)
-                } else {
-                    bmp
+                bmp.copyPixelsFromBuffer(plane.buffer)
+                if (!pending) {
+                    pending = true
+                    val wait = FRAME_INTERVAL_MS - (System.currentTimeMillis() - lastFrameTimeMs)
+                    captureHandler?.postDelayed(sendLatest, wait.coerceAtLeast(0))
                 }
-                jpegOut.reset()
-                frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegOut)
-                if (frame !== bmp) frame.recycle()
-
-                onFrameBase64(Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP))
             } finally {
                 image.close()
             }
@@ -165,7 +158,10 @@ class ScreenCaptureService : Service() {
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() = stopSelf()
         }, mainHandler)
-        val metrics = resources.displayMetrics
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        getSystemService(DisplayManager::class.java)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
         val streamer = AudioStreamer { client?.sendAudio(it) }
         audio = streamer
         val live = GeminiLiveClient(

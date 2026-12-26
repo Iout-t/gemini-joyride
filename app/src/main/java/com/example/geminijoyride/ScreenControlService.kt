@@ -35,11 +35,16 @@ class ScreenControlService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun send(gesture: GestureDescription, ms: Long) {
+        val run = { dispatchGesture(gesture, null, null); Unit }
+        overlay?.passThrough(ms, run) ?: run()
+    }
+
     fun tap(x: Float, y: Float, durationMs: Long = 25L) {
         overlay?.flyTo(x, y)
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
-        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        send(GestureDescription.Builder().addStroke(stroke).build(), durationMs)
     }
 
     fun doubleTap(x: Float, y: Float) {
@@ -47,7 +52,7 @@ class ScreenControlService : AccessibilityService() {
         val path = Path().apply { moveTo(x, y) }
         val s1 = GestureDescription.StrokeDescription(path, 0, 25L)
         val s2 = GestureDescription.StrokeDescription(path, 80L, 25L)
-        dispatchGesture(GestureDescription.Builder().addStroke(s1).addStroke(s2).build(), null, null)
+        send(GestureDescription.Builder().addStroke(s1).addStroke(s2).build(), 110L)
     }
 
     fun longPress(x: Float, y: Float, durationMs: Long = 500L) {
@@ -61,7 +66,7 @@ class ScreenControlService : AccessibilityService() {
             lineTo(endX, endY)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
-        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        send(GestureDescription.Builder().addStroke(stroke).build(), durationMs)
     }
 
     fun typeText(text: String): Boolean {
