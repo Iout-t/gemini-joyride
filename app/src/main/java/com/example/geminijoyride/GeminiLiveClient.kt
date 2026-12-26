@@ -8,7 +8,8 @@ import org.json.JSONObject
 
 class GeminiLiveClient(
     private val context: Context,
-    private val apiKey: String
+    private val apiKey: String,
+    private val onTranscript: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     private val client = OkHttpClient()
     private var webSocket: WebSocket? = null
@@ -59,6 +60,8 @@ class GeminiLiveClient(
             "setup", JSONObject()
                 .put("model", "models/gemini-2.0-flash-exp")
                 .put("tools", tools)
+                .put("inputAudioTranscription", JSONObject())
+                .put("outputAudioTranscription", JSONObject())
         )
         ws.send(setup.toString())
     }
@@ -79,6 +82,14 @@ class GeminiLiveClient(
     private fun handleServerMessage(text: String) {
         try {
             val json = JSONObject(text)
+            val serverContent = json.optJSONObject("serverContent")
+            serverContent?.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let {
+                onTranscript(it, true)
+            }
+            serverContent?.optJSONObject("outputTranscription")?.optString("text")?.takeIf { it.isNotEmpty() }?.let {
+                onTranscript(it, false)
+            }
+
             val toolCall = json.optJSONObject("toolCall") ?: return
             val calls = toolCall.optJSONArray("functionCalls") ?: return
             for (i in 0 until calls.length()) {
