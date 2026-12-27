@@ -35,7 +35,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         private const val SESSION_TIMEOUT_MS = 10 * 60 * 1000L
-        private const val JPEG_QUALITY = 60
+        private const val JPEG_QUALITY = 25
     }
 
     private var mediaProjection: MediaProjection? = null
@@ -93,8 +93,8 @@ class ScreenCaptureService : Service() {
         captureThread = HandlerThread("ScreenCaptureThread", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
         captureHandler = Handler(captureThread!!.looper)
 
-        // Longest side at most 1024 pixels
-        val scale = minOf(0.5f, 1024f / maxOf(width, height))
+        // Longest side at most 512 pixels, to save data
+        val scale = minOf(0.5f, 512f / maxOf(width, height))
         val scaledWidth = (width * scale).toInt()
         val scaledHeight = (height * scale).toInt()
         screenWidth = scaledWidth

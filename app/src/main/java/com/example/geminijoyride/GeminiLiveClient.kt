@@ -100,7 +100,8 @@ class GeminiLiveClient(
             "The blue arrow, its label and the blue frame are your own overlay, not the app."
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/gemini-3.8-live")
-            .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO")))
+            .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
+                .put("mediaResolution", "MEDIA_RESOLUTION_LOW"))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("outputAudioTranscription", JSONObject())
             .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection",
