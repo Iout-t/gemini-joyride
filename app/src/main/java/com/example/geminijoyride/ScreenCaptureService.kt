@@ -41,6 +41,7 @@ class ScreenCaptureService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var client: GeminiLiveClient? = null
     private var audio: AudioStreamer? = null
+    private var speech: SpeechInput? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var captureThread: HandlerThread? = null
@@ -168,7 +169,22 @@ class ScreenCaptureService : Service() {
         live = GeminiLiveClient(
             applicationContext,
             intent.getStringExtra(EXTRA_API_KEY).orEmpty(),
-            onReady = { mainHandler.post { if (audio === streamer) streamer.start() } },
+            onReady = {
+                mainHandler.post {
+                    if (audio !== streamer) return@post
+                    val voice = getSharedPreferences("joyride", MODE_PRIVATE).getString("voice", "whisper")
+                    streamer.start(recordMic = voice == "gemini")
+                    if (voice == "gemini" || speech != null) return@post
+                    val heard = { text: String ->
+                        ScreenControlService.instance?.overlay?.status("Heard: $text")
+                        client?.sendText(text)
+                        Unit
+                    }
+                    speech = (if (voice == "phone") PhoneSpeech(this, { streamer.isPlaying }, heard, ::report)
+                        else WhisperSpeech(applicationContext, { streamer.isPlaying }, heard, ::report))
+                        .also { it.start() }
+                }
+            },
             onAudio = streamer::play,
             onInterrupted = streamer::interrupt,
             onLook = { done -> sendFrame(live, done) },
@@ -186,6 +202,8 @@ class ScreenCaptureService : Service() {
         isRunning = false
         client?.disconnect()
         client = null
+        speech?.stop()
+        speech = null
         audio?.stop()
         audio = null
         report("Stopped")

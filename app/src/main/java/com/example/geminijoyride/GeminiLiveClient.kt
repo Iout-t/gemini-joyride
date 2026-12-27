@@ -105,7 +105,7 @@ class GeminiLiveClient(
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("outputAudioTranscription", JSONObject())
             .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection",
-                JSONObject().put("silenceDurationMs", 300)))
+                JSONObject().put("silenceDurationMs", 700)))
             // Old screen lists are dropped, so long sessions do not keep getting slower
             .put("contextWindowCompression", JSONObject().put("slidingWindow", JSONObject()))
             .put("tools", JSONArray().put(JSONObject().put("functionDeclarations", functions)))
@@ -116,6 +116,11 @@ class GeminiLiveClient(
         if (!ready) return
         val blob = JSONObject().put("mimeType", mimeType).put("data", data)
         webSocket?.send(JSONObject().put("realtimeInput", JSONObject().put(kind, blob)).toString())
+    }
+
+    fun sendText(text: String) {
+        if (!ready) return
+        webSocket?.send(JSONObject().put("realtimeInput", JSONObject().put("text", text)).toString())
     }
 
     fun sendImageFrame(base64Jpeg: String) = send("video", "image/jpeg", base64Jpeg)

@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.widget.ScrollView
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.view.View
 import android.view.Gravity
 import android.text.InputType
@@ -126,7 +128,24 @@ class MainActivity : AppCompatActivity() {
         add(keyInput, 40, dp(56))
         add(getKey, 12, dp(56))
         add(access, 12, dp(56))
-        add(start, 32, dp(56))
+        val voices = listOf(
+            "whisper" to "Whisper (on this phone, English)",
+            "phone" to "Android speech recognition",
+            "gemini" to "Gemini listens directly"
+        )
+        val voicePicker = RadioGroup(this)
+        voices.forEach { (value, name) ->
+            voicePicker.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = name
+                setTextColor(Color.WHITE)
+                isChecked = prefs.getString("voice", "whisper") == value
+                setOnClickListener { prefs.edit().putString("voice", value).apply() }
+            })
+        }
+        add(label("Voice (applies on Start)", 14f, Color.GRAY), 24)
+        add(voicePicker, 8)
+        add(start, 24, dp(56))
         add(stop, 12, dp(56))
         add(status, 20)
         add(label("While running, your screen and voice are sent to Google.", 12f, Color.GRAY), 24)
