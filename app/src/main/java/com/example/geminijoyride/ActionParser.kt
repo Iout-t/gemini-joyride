@@ -1,5 +1,7 @@
 package com.example.geminijoyride
 
+import android.os.Looper
+import android.os.Handler
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.util.DisplayMetrics
@@ -30,6 +32,8 @@ object ActionParser {
         when (name) {
             "read_screen", "look_at_screen" -> return true
             "open_app" -> return service.openApp(args.optString("name"))
+            "tap_text" -> return service.tapText(args.optString("text"))
+            "search" -> return service.search(args.optString("site"), args.optString("query"))
             "tap_element" -> return service.tapElement(args.optInt("id", -1))
             "tap_screen" -> {
                 val x = args.optDouble("x", 500.0).toFloat() * scaleX
@@ -57,7 +61,11 @@ object ActionParser {
             }
             "type_text" -> {
                 val text = args.optString("text", "")
-                return text.isNotEmpty() && service.typeText(text, args.optInt("id", -1))
+                val typed = text.isNotEmpty() && service.typeText(text, args.optInt("id", -1))
+                if (typed && args.optBoolean("submit")) {
+                    Handler(Looper.getMainLooper()).postDelayed({ service.pressEnter() }, 150)
+                }
+                return typed
             }
             "press_button" -> {
                 when (args.optString("button").uppercase()) {

@@ -25,31 +25,15 @@ fun fetch(url: String, target: File, sha256: String) {
     check(part.renameTo(target)) { "Could not save $target" }
 }
 
-val releases = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 val whisperAssets = file("src/main/assets/whisper")
-fetch("$releases/v1.12.28/sherpa-onnx-1.12.28.aar", file("libs/sherpa-onnx.aar"),
-    "b948066872e698f2e37e3c936c303426e12c5b7f9280e24f18767ed2efa08f8a")
-val sileroVad = File(whisperAssets, "silero_vad.onnx")
-fetch("$releases/asr-models/silero_vad.onnx", sileroVad,
-    "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6")
-val whisperAssetsReady = File(whisperAssets, "encoder.onnx").exists() &&
-    File(whisperAssets, "decoder.onnx").exists() &&
-    File(whisperAssets, "tokens.txt").exists() &&
-    sileroVad.exists()
-if (!whisperAssetsReady) {
-    val archive = file("downloads/whisper-base.en.tar.bz2")
-    fetch("$releases/asr-models/sherpa-onnx-whisper-base.en.tar.bz2", archive,
-        "475bc7052ce299c007f6d5d5407ba8601f819a2867f6eecee510ed17df581542")
-    val unpacked = file("downloads/unpacked")
-    copy {
-        from(tarTree(resources.bzip2(archive)))
-        into(unpacked)
-    }
-    val model = File(unpacked, "sherpa-onnx-whisper-base.en")
-    File(model, "base.en-encoder.int8.onnx").copyTo(File(whisperAssets, "encoder.onnx"), true)
-    File(model, "base.en-decoder.int8.onnx").copyTo(File(whisperAssets, "decoder.onnx"), true)
-    File(model, "base.en-tokens.txt").copyTo(File(whisperAssets, "tokens.txt"), true)
-}
+// Files left by the earlier, larger model must not end up in the APK
+listOf("encoder.onnx", "decoder.onnx", "tokens.txt", "silero_vad.onnx").forEach { File(whisperAssets, it).delete() }
+fetch("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+    File(whisperAssets, "ggml-tiny.en-q5_1.bin"),
+    "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b")
+fetch("https://raw.githubusercontent.com/ggml-org/whisper.cpp/v1.7.6/models/for-tests-silero-v5.1.2-ggml.bin",
+    File(whisperAssets, "ggml-silero-v5.1.2.bin"),
+    "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf")
 
 android {
     namespace = "com.example.geminijoyride"
@@ -62,10 +46,14 @@ android {
         versionCode = 1
         versionName = "1.0"
         ndk { abiFilters += "arm64-v8a" }
+        // Without this a debug build compiles Whisper unoptimised and very slow
+        externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
     }
 
-    androidResources {
-        noCompress += "onnx"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+        }
     }
 
     buildTypes {
@@ -85,7 +73,6 @@ android {
 }
 
 dependencies {
-    implementation(files("libs/sherpa-onnx.aar"))
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
     implementation("com.google.android.material:material:1.11.0")

@@ -177,7 +177,7 @@ class ScreenCaptureService : Service() {
                     if (voice == "gemini" || speech != null) return@post
                     val heard = { text: String ->
                         ScreenControlService.instance?.overlay?.status("Heard: $text")
-                        client?.sendText(text)
+                        if (!FastCommands.run(applicationContext, text)) client?.sendText(text)
                         Unit
                     }
                     speech = (if (voice == "phone") PhoneSpeech(this, { streamer.isPlaying }, heard, ::report)

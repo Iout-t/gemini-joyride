@@ -7,6 +7,8 @@ import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -36,20 +38,54 @@ class ScreenControlService : AccessibilityService() {
     @Volatile var signature = ""
         private set
 
-    fun openApp(name: String): Boolean {
+    fun openApp(name: String, exact: Boolean = false): Boolean {
         val wanted = name.trim().lowercase()
         if (wanted.isEmpty()) return false
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val apps = packageManager.queryIntentActivities(launcher, 0)
             .map { it.loadLabel(packageManager).toString().lowercase() to it.activityInfo.packageName }
         val match = apps.firstOrNull { it.first == wanted }
-            ?: apps.firstOrNull { it.first.startsWith(wanted) }
-            ?: apps.firstOrNull { it.first.contains(wanted) }
+            ?: apps.takeUnless { exact }?.firstOrNull { it.first.startsWith(wanted) }
+            ?: apps.takeUnless { exact }?.firstOrNull { it.first.contains(wanted) }
             ?: return false
         val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
         overlay?.caption("Opening $name")
         startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         return true
+    }
+
+    // Tap by the words on a control, so the model need not read the screen first
+    @Synchronized
+    fun tapText(text: String): Boolean {
+        val wanted = text.trim().lowercase()
+        if (wanted.isEmpty()) return false
+        val m = resources.displayMetrics
+        describeScreen(m.widthPixels, m.heightPixels)
+        val labels = elements.entries.map { it.key to labelOf(it.value).trim().lowercase() }
+        val matches = labels.filter { it.second == wanted }
+            .ifEmpty { labels.filter { it.second.contains(wanted) } }
+        // With several matches, let the model choose by id
+        val id = matches.singleOrNull()?.first ?: return false
+        return tapElement(id)
+    }
+
+    // Open a search directly instead of tapping through the app
+    fun search(site: String, query: String): Boolean {
+        val base = when (site.lowercase()) {
+            "youtube" -> "https://www.youtube.com/results?search_query="
+            "maps" -> "https://www.google.com/maps/search/?api=1&query="
+            "google" -> "https://www.google.com/search?q="
+            else -> return false
+        }
+        if (query.isBlank()) return false
+        overlay?.caption("Searching $query")
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(base + Uri.encode(query)))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
     }
 
     // The keyboard's search / send / enter key

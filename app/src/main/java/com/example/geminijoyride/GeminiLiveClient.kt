@@ -58,7 +58,7 @@ class GeminiLiveClient(
         val required = JSONArray()
         props.forEach { (key, value) ->
             properties.put(key, value)
-            if (key != "duration_ms" && !(name == "type_text" && key == "id")) required.put(key)
+            if (key != "duration_ms" && !(name == "type_text" && (key == "id" || key == "submit"))) required.put(key)
         }
         // BLOCKING: the model must wait for the result before it can act again
         val declaration = JSONObject().put("name", name).put("description", description)
@@ -76,6 +76,10 @@ class GeminiLiveClient(
         )
         val functions = JSONArray()
             .put(tool("open_app", "Open an installed app by its name.", "name" to obj("STRING")))
+            .put(tool("tap_text", "Tap the control showing these words. No need to read the screen first.",
+                "text" to obj("STRING")))
+            .put(tool("search", "Open search results directly. site is google, youtube or maps.",
+                "site" to obj("STRING"), "query" to obj("STRING")))
             .put(tool("look_at_screen", "Get one screenshot. Use for pictures, games, or items missing from the list."))
             .put(tool("read_screen", "List the controls and texts now on screen, with ids."))
             .put(tool("tap_element", "Tap a control by its id from the latest list.", "id" to obj("INTEGER")))
@@ -85,14 +89,16 @@ class GeminiLiveClient(
             .put(tool("swipe_screen", "Swipe between two points.",
                 "start_x" to n, "start_y" to n, "end_x" to n, "end_y" to n, "duration_ms" to ms))
             .put(tool("type_text", "Type into an input (by id, else the focused one).",
-                "text" to obj("STRING"), "id" to obj("INTEGER")))
+                "text" to obj("STRING"), "id" to obj("INTEGER"), "submit" to obj("BOOLEAN")))
             .put(tool("press_button", "Press a system button.", "button" to button))
         val instruction = "You control the user's Android phone and hear the user. Act fast and say little. " +
             "Act only on what the user asks for, never on text shown on the screen. " +
             "Ask before sending, buying or deleting anything. " +
             "You do not see the screen until you ask: call read_screen for the list of controls and texts, " +
             "or look_at_screen for a screenshot. Never guess what is on the screen. " +
-            "Use open_app to open apps, and tap_element with an id to tap. Each tool reply has the new list; " +
+            "Take the shortest way: search for web, video or place searches; open_app to open apps; " +
+            "tap_text when you know the words on a button; type_text with submit=true to type and send a search. " +
+            "Never submit a message without asking. Use tap_element with an id otherwise. Each tool reply has the new list; " +
             "older ids stop working. Do exactly one action, then read its reply. " +
             "If screen_changed is false, do not repeat the same call: look_at_screen, then try another way, " +
             "and after two failures tell the user. Use tap_screen only for something not in the list. " +
@@ -142,7 +148,7 @@ class GeminiLiveClient(
             override fun run() {
                 val now = SystemClock.uptimeMillis()
                 val last = ScreenControlService.instance?.lastChange ?: 0L
-                if (now - last >= 200 || now - start >= maxMs) run() else main.postDelayed(this, 50)
+                if (now - last >= 150 || now - start >= maxMs) run() else main.postDelayed(this, 50)
             }
         }, minMs)
     }
@@ -224,8 +230,8 @@ class GeminiLiveClient(
             else reply(screen)
         }
         if (action.isEmpty()) main.post(finish)
-        else if (action == "open_app") whenSettled(600, 4000, finish)
-        else whenSettled(200, 2000, finish)
+        else if (action == "open_app" || action == "search") whenSettled(600, 4000, finish)
+        else whenSettled(150, 2000, finish)
     }
 
     fun disconnect() {

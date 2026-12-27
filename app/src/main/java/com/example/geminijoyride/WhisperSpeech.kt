@@ -5,18 +5,12 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
-import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
+import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-// OpenAI Whisper (base.en) running on the phone through sherpa-onnx. No audio leaves the device.
+// OpenAI Whisper (tiny.en) running on the phone through whisper.cpp. No audio leaves the device.
 class WhisperSpeech(
     private val context: Context,
     private val isBusy: () -> Boolean,
@@ -40,74 +34,56 @@ class WhisperSpeech(
         running = false
     }
 
+    // whisper.cpp reads real files, so copy the model out of the APK once
+    private fun modelFile(name: String): String {
+        val target = File(context.noBackupFilesDir, name)
+        if (!target.exists()) {
+            val part = File(target.path + ".part")
+            context.assets.open("whisper/$name").use { input -> part.outputStream().use { input.copyTo(it) } }
+            check(part.renameTo(target)) { "could not save the model" }
+        }
+        return target.path
+    }
+
     @SuppressLint("MissingPermission")
     private fun listen() {
         onStatus("Loading Whisper")
-        val recognizer = OfflineRecognizer(context.assets, OfflineRecognizerConfig(
-            modelConfig = OfflineModelConfig(
-                whisper = OfflineWhisperModelConfig(
-                    encoder = "whisper/encoder.onnx", decoder = "whisper/decoder.onnx",
-                    language = "en", task = "transcribe"),
-                tokens = "whisper/tokens.txt",
-                modelType = "whisper",
-                numThreads = minOf(4, Runtime.getRuntime().availableProcessors())
-            )
-        ))
-        val vad = Vad(context.assets, VadModelConfig(
-            sileroVadModelConfig = SileroVadModelConfig(
-                model = "whisper/silero_vad.onnx", threshold = 0.4F, minSilenceDuration = 0.6F,
-                minSpeechDuration = 0.2F, windowSize = 512, maxSpeechDuration = 20F),
-            sampleRate = 16000
-        ))
+        val engine = WhisperNative.load(modelFile("ggml-tiny.en-q5_1.bin"), modelFile("ggml-silero-v5.1.2.bin"))
+        check(engine != 0L) { "the model did not load" }
         val decoder = Executors.newSingleThreadExecutor()
-        val minSize = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-            AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minSize, 32000))
+        val threads = minOf(4, Runtime.getRuntime().availableProcessors())
+        var mic: AudioRecord? = null
         try {
-            check(mic.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
-            mic.startRecording()
+            val minSize = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val input = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
+                AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minSize, 64000))
+            mic = input
+            check(input.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
+            input.startRecording()
             if (running) onStatus("Listening")
-            val buffer = ShortArray(512)
-            var wasBusy = false
+            val detector = SentenceDetector { WhisperNative.speechProbability(engine, it) }
+            val buffer = ShortArray(1600)
             while (running) {
-                val read = mic.read(buffer, 0, buffer.size)
+                val read = input.read(buffer, 0, buffer.size)
                 check(read >= 0) { "microphone stopped" }
                 if (isBusy()) {
-                    wasBusy = true
+                    detector.reset()
                     continue
                 }
-                if (wasBusy) {
-                    vad.reset()
-                    wasBusy = false
-                }
-                vad.acceptWaveform(FloatArray(read) { buffer[it] / 32768F })
-                while (!vad.empty()) {
-                    val samples = vad.front().samples
-                    vad.pop()
-                    decoder.execute {
-                        if (!running) return@execute
-                        val stream = recognizer.createStream()
-                        try {
-                            stream.acceptWaveform(samples, 16000)
-                            recognizer.decode(stream)
-                            val text = recognizer.getResult(stream).text.trim()
-                            val noise = text.startsWith("[") || text.startsWith("(")
-                            if (running && text.isNotEmpty() && !noise) onText(text)
-                        } finally {
-                            stream.release()
-                        }
-                    }
+                val samples = detector.add(FloatArray(read) { buffer[it] / 32768F }) ?: continue
+                decoder.execute {
+                    if (!running) return@execute
+                    val text = String(WhisperNative.transcribe(engine, samples, threads), Charsets.UTF_8).trim()
+                    // Whisper marks noise as [BLANK_AUDIO], (music) and similar
+                    val noise = text.startsWith("[") || text.startsWith("(")
+                    if (running && text.isNotEmpty() && !noise) onText(text)
                 }
             }
         } finally {
-            mic.release()
+            mic?.release()
             decoder.shutdown()
-            try {
-                decoder.awaitTermination(30, TimeUnit.SECONDS)
-            } finally {
-                recognizer.release()
-                vad.release()
-            }
+            // Free the models only when nothing is still using them
+            if (decoder.awaitTermination(30, TimeUnit.SECONDS)) WhisperNative.free(engine)
         }
     }
 }
