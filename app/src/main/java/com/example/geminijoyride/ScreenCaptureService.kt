@@ -79,7 +79,7 @@ class ScreenCaptureService : Service() {
             Intent(this, ScreenCaptureService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "gemini_joyride_channel")
             .setContentTitle("Gemini Joyride")
-            .setContentText(message)
+            .setContentText(if (message.startsWith("Connected")) "Running" else message)
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setColor(0xFF5CA0FF.toInt())
             .setColorized(true)

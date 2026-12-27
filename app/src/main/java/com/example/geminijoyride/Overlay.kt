@@ -4,9 +4,7 @@ package com.example.geminijoyride
 import android.accessibilityservice.AccessibilityService
 import android.animation.ValueAnimator
 import android.content.Context
-import android.content.Intent
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.*
@@ -20,8 +18,6 @@ class Overlay(private val service: AccessibilityService) {
     private val d = service.resources.displayMetrics.density
     private val sky = Color.parseColor("#5CA0FF")
     private var canvasView: CursorView? = null
-    private var bar: LinearLayout? = null
-    private var status: TextView? = null
 
     private fun params(w: Int, h: Int, flags: Int) = WindowManager.LayoutParams(
         w, h, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -35,63 +31,18 @@ class Overlay(private val service: AccessibilityService) {
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
         ).apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS })
         canvasView = view
-
-        val statusText = TextView(service).apply {
-            setTextColor(Color.WHITE)
-            maxLines = 1
-            text = "Connecting\u2026"
-        }
-        val stop = TextView(service).apply {
-            setText("Stop")
-            setTextColor(sky)
-            setPadding((16 * d).toInt(), (8 * d).toInt(), 0, (8 * d).toInt())
-            setOnClickListener { service.stopService(Intent(service, ScreenCaptureService::class.java)) }
-        }
-        val row = LinearLayout(service).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((20 * d).toInt(), (6 * d).toInt(), (20 * d).toInt(), (6 * d).toInt())
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#F01C1C1E"))
-                cornerRadius = 28 * d
-                setStroke(d.toInt(), sky)
-            }
-            addView(statusText, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(stop)
-        }
-        wm.addView(row, params((300 * d).toInt(), -2, 0).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = (64 * d).toInt()
-        })
-        bar = row
-        status = statusText
     }
 
     fun hide() = main.post {
         canvasView?.let { wm.removeView(it) }
-        bar?.let { wm.removeView(it) }
         canvasView = null
-        bar = null
     }
 
-    private val restore = Runnable { barTouchable(true) }
-
-    private fun barTouchable(on: Boolean) {
-        val view = bar ?: return
-        val p = view.layoutParams as WindowManager.LayoutParams
-        p.flags = if (on) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-            else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        wm.updateViewLayout(view, p)
+    // Shown once, then disappears by itself. Never stays on top of the app.
+    fun status(value: String) = main.post {
+        if (value != "Stopped" && !value.startsWith("Connecting"))
+            Toast.makeText(service, value, Toast.LENGTH_SHORT).show()
     }
-
-    // Lets one gesture through the bar, then runs it
-    fun passThrough(gestureMs: Long, action: () -> Unit) = main.post {
-        main.removeCallbacks(restore)
-        barTouchable(false)
-        main.postDelayed(action, 100)
-        main.postDelayed(restore, gestureMs + 300)
-    }
-
-    fun status(value: String) = main.post { status?.text = value }
     fun caption(value: String) = main.post { canvasView?.caption(value) }
     fun flyTo(x: Float, y: Float) = main.post { canvasView?.flyTo(x, y) }
     fun drag(x1: Float, y1: Float, x2: Float, y2: Float, ms: Long) = main.post { canvasView?.drag(x1, y1, x2, y2, ms) }

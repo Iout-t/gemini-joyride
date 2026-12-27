@@ -7,6 +7,15 @@ import android.view.Display
 import org.json.JSONObject
 
 object ActionParser {
+    fun describeScreen(context: Context): String {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        context.getSystemService(DisplayManager::class.java)
+            .getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
+        return ScreenControlService.instance
+            ?.describeScreen(metrics.widthPixels, metrics.heightPixels).orEmpty()
+    }
+
     // Returns false when the action could not be carried out
     fun executeToolCall(context: Context, name: String, args: JSONObject): Boolean {
         val service = ScreenControlService.instance ?: return false
@@ -19,6 +28,8 @@ object ActionParser {
         val scaleY = metrics.heightPixels * 0.001f
 
         when (name) {
+            "read_screen" -> return true
+            "tap_element" -> return service.tapElement(args.optInt("id", -1))
             "tap_screen" -> {
                 val x = args.optDouble("x", 500.0).toFloat() * scaleX
                 val y = args.optDouble("y", 500.0).toFloat() * scaleY

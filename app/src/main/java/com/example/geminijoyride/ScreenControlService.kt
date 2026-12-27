@@ -3,6 +3,7 @@ package com.example.geminijoyride
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -35,16 +36,71 @@ class ScreenControlService : AccessibilityService() {
         super.onDestroy()
     }
 
-    private fun send(gesture: GestureDescription, ms: Long) {
-        val run = { dispatchGesture(gesture, null, null); Unit }
-        overlay?.passThrough(ms, run) ?: run()
+    private fun send(gesture: GestureDescription) {
+        dispatchGesture(gesture, null, null)
+    }
+
+    // Ids keep rising, so an id from an old list can never hit a different control
+    private var nextId = 1
+    private val elements = HashMap<Int, AccessibilityNodeInfo>()
+
+    private fun labelOf(node: AccessibilityNodeInfo, depth: Int = 0): String {
+        if (node.isPassword) return "password field"
+        val own = node.text?.toString()?.takeIf { it.isNotBlank() }
+            ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+            ?: node.hintText?.toString()
+        if (own != null || depth >= 3) return own.orEmpty()
+        return (0 until node.childCount).mapNotNull { node.getChild(it) }
+            .map { labelOf(it, depth + 1) }.filter { it.isNotBlank() }.joinToString(" ")
+    }
+
+    // Lists the visible controls and texts, with their centres on the 0-1000 scale
+    @Synchronized
+    fun describeScreen(width: Int, height: Int): String {
+        elements.clear()
+        val root = rootInActiveWindow ?: return ""
+        val out = StringBuilder()
+        fun walk(node: AccessibilityNodeInfo) {
+            if (elements.size >= 120) return
+            val control = node.isClickable || node.isEditable || node.isCheckable
+            val hasText = !node.text.isNullOrBlank() || !node.contentDescription.isNullOrBlank()
+            if (node.isVisibleToUser && (control || hasText)) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                if (!r.isEmpty) {
+                    val id = nextId++
+                    elements[id] = node
+                    val kind = if (node.isEditable) "input" else if (control) "button" else "text"
+                    val state = if (node.isCheckable) (if (node.isChecked) " on" else " off") else ""
+                    val label = labelOf(node).replace('\n', ' ').take(120).ifBlank { "unlabelled" }
+                    out.append("$id $kind$state \"$label\" at ${r.centerX() * 1000 / width},${r.centerY() * 1000 / height}\n")
+                }
+            }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(::walk)
+        }
+        walk(root)
+        return out.toString()
+    }
+
+    @Synchronized
+    fun tapElement(id: Int): Boolean {
+        val node = elements[id] ?: return false
+        if (!node.refresh() || !node.isVisibleToUser) return false
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            overlay?.flyTo(r.exactCenterX(), r.exactCenterY())
+        } else {
+            tap(r.exactCenterX(), r.exactCenterY())
+        }
+        return true
     }
 
     fun tap(x: Float, y: Float, durationMs: Long = 25L) {
         overlay?.flyTo(x, y)
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
-        send(GestureDescription.Builder().addStroke(stroke).build(), durationMs)
+        send(GestureDescription.Builder().addStroke(stroke).build())
     }
 
     fun doubleTap(x: Float, y: Float) {
@@ -52,7 +108,7 @@ class ScreenControlService : AccessibilityService() {
         val path = Path().apply { moveTo(x, y) }
         val s1 = GestureDescription.StrokeDescription(path, 0, 25L)
         val s2 = GestureDescription.StrokeDescription(path, 80L, 25L)
-        send(GestureDescription.Builder().addStroke(s1).addStroke(s2).build(), 110L)
+        send(GestureDescription.Builder().addStroke(s1).addStroke(s2).build())
     }
 
     fun longPress(x: Float, y: Float, durationMs: Long = 500L) {
@@ -66,7 +122,7 @@ class ScreenControlService : AccessibilityService() {
             lineTo(endX, endY)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
-        send(GestureDescription.Builder().addStroke(stroke).build(), durationMs)
+        send(GestureDescription.Builder().addStroke(stroke).build())
     }
 
     fun typeText(text: String): Boolean {
