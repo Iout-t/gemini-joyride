@@ -101,7 +101,7 @@ class GeminiLiveClient(
         return JSONObject().put("setup", JSONObject()
             .put("model", "models/gemini-3.8-live")
             .put("generationConfig", JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
-                .put("mediaResolution", "MEDIA_RESOLUTION_LOW"))
+                .put("mediaResolution", "MEDIA_RESOLUTION_MEDIUM"))
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("outputAudioTranscription", JSONObject())
             .put("realtimeInputConfig", JSONObject().put("automaticActivityDetection",
