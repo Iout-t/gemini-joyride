@@ -5,6 +5,8 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
+import android.os.SystemClock
+import android.content.Intent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -25,7 +27,39 @@ class ScreenControlService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Zero overhead: no UI tree scraping on accessibility events
+        // Only note the time, so we know when the screen has stopped changing
+        lastChange = SystemClock.uptimeMillis()
+    }
+
+    @Volatile var lastChange = 0L
+        private set
+    @Volatile var signature = ""
+        private set
+
+    fun openApp(name: String): Boolean {
+        val wanted = name.trim().lowercase()
+        if (wanted.isEmpty()) return false
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(launcher, 0)
+            .map { it.loadLabel(packageManager).toString().lowercase() to it.activityInfo.packageName }
+        val match = apps.firstOrNull { it.first == wanted }
+            ?: apps.firstOrNull { it.first.startsWith(wanted) }
+            ?: apps.firstOrNull { it.first.contains(wanted) }
+            ?: return false
+        val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
+        overlay?.caption("Opening $name")
+        startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return true
+    }
+
+    // The keyboard's search / send / enter key
+    fun pressEnter(): Boolean {
+        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return try {
+            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        } finally {
+            focused.recycle()
+        }
     }
 
     override fun onInterrupt() {}
@@ -58,7 +92,7 @@ class ScreenControlService : AccessibilityService() {
     @Synchronized
     fun describeScreen(width: Int, height: Int): String {
         elements.clear()
-        val root = rootInActiveWindow ?: return ""
+        val root = rootInActiveWindow ?: return "".also { signature = "" }
         val out = StringBuilder()
         fun walk(node: AccessibilityNodeInfo) {
             if (elements.size >= 120) return
@@ -79,6 +113,8 @@ class ScreenControlService : AccessibilityService() {
             for (i in 0 until node.childCount) node.getChild(i)?.let(::walk)
         }
         walk(root)
+        // The same screen gives the same signature, whatever the ids are
+        signature = out.lines().joinToString("\n") { it.substringAfter(' ') }
         return out.toString()
     }
 
@@ -94,6 +130,29 @@ class ScreenControlService : AccessibilityService() {
             tap(r.exactCenterX(), r.exactCenterY())
         }
         return true
+    }
+
+    // A guessed point that lands on or just beside a listed button goes to that button
+    @Synchronized
+    fun tapNear(x: Float, y: Float) {
+        val m = resources.displayMetrics
+        val reach = 28 * m.density
+        val screenArea = m.widthPixels.toLong() * m.heightPixels
+        val target = elements.values
+            .filter { (it.isClickable || it.isEditable || it.isCheckable) && it.refresh() && it.isVisibleToUser }
+            .map { node -> Rect().also { node.getBoundsInScreen(it) } }
+            // Large containers are not buttons
+            .filter { !it.isEmpty && it.width().toLong() * it.height() < screenArea / 3 }
+            .map { r ->
+                val dx = maxOf(r.left - x, 0f, x - r.right)
+                val dy = maxOf(r.top - y, 0f, y - r.bottom)
+                r to dx * dx + dy * dy
+            }
+            .filter { it.second <= reach * reach }
+            // Closest first; among overlapping ones the smallest wins
+            .minWithOrNull(compareBy({ it.second }, { it.first.width().toLong() * it.first.height() }))
+            ?.first
+        if (target == null) tap(x, y) else tap(target.exactCenterX(), target.exactCenterY())
     }
 
     fun tap(x: Float, y: Float, durationMs: Long = 25L) {
@@ -125,14 +184,19 @@ class ScreenControlService : AccessibilityService() {
         send(GestureDescription.Builder().addStroke(stroke).build())
     }
 
-    fun typeText(text: String): Boolean {
-        val focused = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+    fun typeText(text: String, id: Int = -1): Boolean {
+        val fromMap = id >= 0
+        val focused = (if (fromMap) synchronized(this) { elements[id] }?.takeIf { it.refresh() && it.isEditable }
+            else rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)) ?: return false
+        if (id >= 0) focused.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        val result = focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        focused.recycle()
-        return result
+        return try {
+            focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } finally {
+            if (!fromMap) focused.recycle()
+        }
     }
 
     private fun global(action: Int, name: String, xShare: Float, yShare: Float) {

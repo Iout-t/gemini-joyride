@@ -35,8 +35,7 @@ class ScreenCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_RESULT_DATA = "result_data"
         private const val SESSION_TIMEOUT_MS = 10 * 60 * 1000L
-        private const val FRAME_INTERVAL_MS = 500L
-        private const val JPEG_QUALITY = 75
+        private const val JPEG_QUALITY = 60
     }
 
     private var mediaProjection: MediaProjection? = null
@@ -48,7 +47,7 @@ class ScreenCaptureService : Service() {
     private var captureHandler: Handler? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var lastFrameTimeMs = 0L
+    private var screenWidth = 0
 
     private var reusableBitmap: Bitmap? = null
     private val jpegOut = ByteArrayOutputStream(32 * 1024)
@@ -89,25 +88,17 @@ class ScreenCaptureService : Service() {
             .build()
     }
 
-    fun startProjection(projection: MediaProjection, width: Int, height: Int, dpi: Int, onFrameBase64: (String) -> Unit) {
+    fun startProjection(projection: MediaProjection, width: Int, height: Int, dpi: Int) {
         mediaProjection = projection
         captureThread = HandlerThread("ScreenCaptureThread", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
         captureHandler = Handler(captureThread!!.looper)
 
-        val scaledWidth = width / 2
-        val scaledHeight = height / 2
+        // Longest side at most 1024 pixels
+        val scale = minOf(0.5f, 1024f / maxOf(width, height))
+        val scaledWidth = (width * scale).toInt()
+        val scaledHeight = (height * scale).toInt()
+        screenWidth = scaledWidth
         imageReader = ImageReader.newInstance(scaledWidth, scaledHeight, PixelFormat.RGBA_8888, 2)
-        var pending = false
-        val sendLatest = Runnable {
-            pending = false
-            val bmp = reusableBitmap ?: return@Runnable
-            lastFrameTimeMs = System.currentTimeMillis()
-            val frame = if (bmp.width != scaledWidth) Bitmap.createBitmap(bmp, 0, 0, scaledWidth, scaledHeight) else bmp
-            jpegOut.reset()
-            frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegOut)
-            if (frame !== bmp) frame.recycle()
-            onFrameBase64(Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP))
-        }
         imageReader?.setOnImageAvailableListener({ reader ->
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
@@ -118,12 +109,8 @@ class ScreenCaptureService : Service() {
                     bmp = Bitmap.createBitmap(bmpWidth, scaledHeight, Bitmap.Config.ARGB_8888)
                     reusableBitmap = bmp
                 }
+                // Kept on the phone; uploaded only when the model asks
                 bmp.copyPixelsFromBuffer(plane.buffer)
-                if (!pending) {
-                    pending = true
-                    val wait = FRAME_INTERVAL_MS - (System.currentTimeMillis() - lastFrameTimeMs)
-                    captureHandler?.postDelayed(sendLatest, wait.coerceAtLeast(0))
-                }
             } finally {
                 image.close()
             }
@@ -135,6 +122,19 @@ class ScreenCaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface, null, captureHandler
         )
+    }
+
+    private fun sendFrame(live: GeminiLiveClient, done: () -> Unit) {
+        captureHandler?.post {
+            reusableBitmap?.let { bmp ->
+                val frame = if (bmp.width != screenWidth) Bitmap.createBitmap(bmp, 0, 0, screenWidth, bmp.height) else bmp
+                jpegOut.reset()
+                frame.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, jpegOut)
+                if (frame !== bmp) frame.recycle()
+                live.sendImageFrame(Base64.encodeToString(jpegOut.toByteArray(), Base64.NO_WRAP))
+            }
+            done()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -162,23 +162,23 @@ class ScreenCaptureService : Service() {
         @Suppress("DEPRECATION")
         getSystemService(DisplayManager::class.java)
             .getDisplay(android.view.Display.DEFAULT_DISPLAY).getRealMetrics(metrics)
-        val streamer = AudioStreamer { client?.sendAudio(it) }
+        val streamer = AudioStreamer(onSilence = { client?.endAudio() }) { client?.sendAudio(it) }
         audio = streamer
-        val live = GeminiLiveClient(
+        lateinit var live: GeminiLiveClient
+        live = GeminiLiveClient(
             applicationContext,
             intent.getStringExtra(EXTRA_API_KEY).orEmpty(),
             onReady = { mainHandler.post { if (audio === streamer) streamer.start() } },
             onAudio = streamer::play,
             onInterrupted = streamer::interrupt,
+            onLook = { done -> sendFrame(live, done) },
             onStatus = ::report
         )
         client = live
         ScreenControlService.instance?.overlay?.show()
         report("Connecting\u2026")
         live.connect()
-        startProjection(projection, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi) {
-            live.sendImageFrame(it)
-        }
+        startProjection(projection, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
         return START_NOT_STICKY
     }
 

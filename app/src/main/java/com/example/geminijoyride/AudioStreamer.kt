@@ -7,7 +7,7 @@ import android.util.Base64
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
-class AudioStreamer(private val onPcmChunk: (String) -> Unit) {
+class AudioStreamer(private val onSilence: () -> Unit, private val onPcmChunk: (String) -> Unit) {
     private var record: AudioRecord? = null
     private var track: AudioTrack? = null
     private var echo: AcousticEchoCanceler? = null
@@ -45,11 +45,33 @@ class AudioStreamer(private val onPcmChunk: (String) -> Unit) {
         input.startRecording()
         running = true
         recorder = thread {
-            val buffer = ByteArray(3200)
+            // 40 ms chunks. Only speech is uploaded, to save data.
+            val buffer = ByteArray(1280)
+            val before = ArrayDeque<String>() // last 320 ms, so the first word is not cut off
+            var floor = 100.0
+            var tail = 0
             while (running) {
                 val read = input.read(buffer, 0, buffer.size)
-                if (read > 0) onPcmChunk(Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP))
-                else if (read < 0) break
+                if (read < 0) break
+                if (read == 0) continue
+                var sum = 0.0
+                for (i in 0 until read - 1 step 2) {
+                    val v = ((buffer[i + 1].toInt() shl 8) or (buffer[i].toInt() and 0xFF)).toShort().toDouble()
+                    sum += v * v
+                }
+                val level = Math.sqrt(sum / (read / 2))
+                floor = minOf(level, floor * 1.002 + 0.1, 2000.0) // follows background noise
+                val chunk = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
+                val loud = level > maxOf(250.0, floor * 3)
+                if (loud && tail == 0) { before.forEach(onPcmChunk); before.clear() }
+                if (loud) tail = 20 // keep sending for 800 ms so Gemini hears the pause
+                if (tail > 0) {
+                    onPcmChunk(chunk)
+                    if (!loud && --tail == 0) onSilence()
+                } else {
+                    before.addLast(chunk)
+                    if (before.size > 8) before.removeFirst()
+                }
             }
         }
     }

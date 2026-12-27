@@ -28,12 +28,13 @@ object ActionParser {
         val scaleY = metrics.heightPixels * 0.001f
 
         when (name) {
-            "read_screen" -> return true
+            "read_screen", "look_at_screen" -> return true
+            "open_app" -> return service.openApp(args.optString("name"))
             "tap_element" -> return service.tapElement(args.optInt("id", -1))
             "tap_screen" -> {
                 val x = args.optDouble("x", 500.0).toFloat() * scaleX
                 val y = args.optDouble("y", 500.0).toFloat() * scaleY
-                service.tap(x, y)
+                service.tapNear(x, y)
             }
             "double_tap" -> {
                 val x = args.optDouble("x", 500.0).toFloat() * scaleX
@@ -56,12 +57,13 @@ object ActionParser {
             }
             "type_text" -> {
                 val text = args.optString("text", "")
-                return text.isNotEmpty() && service.typeText(text)
+                return text.isNotEmpty() && service.typeText(text, args.optInt("id", -1))
             }
             "press_button" -> {
                 when (args.optString("button").uppercase()) {
                     "HOME" -> service.goHome()
                     "BACK" -> service.goBack()
+                    "ENTER" -> return service.pressEnter()
                     "RECENTS" -> service.openRecents()
                     "NOTIFICATIONS" -> service.openNotifications()
                     "QUICK_SETTINGS" -> service.openQuickSettings()
